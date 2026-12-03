@@ -15,7 +15,14 @@ added, exactly matching F.linear(packed * v, W, b).
 """
 from __future__ import annotations
 
+import os
+
 import torch
+
+# Autotuning compiles + times every candidate config per new shape: right for benchmarks, far
+# too slow for correctness tests. COOPFUSE_TRITON_AUTOTUNE=0 (set by tests/conftest.py) pins a
+# single config so each kernel variant compiles once.
+AUTOTUNE = os.environ.get("COOPFUSE_TRITON_AUTOTUNE", "1") != "0"
 
 try:
     import triton
@@ -29,15 +36,14 @@ except ImportError:  # macOS / CPU-only dev machines
 if HAS_TRITON:
 
     # ------------------------------------------------------------------ kernel 1
-    @triton.autotune(
-        configs=[
-            triton.Config({"BLOCK_P": bp, "BLOCK_F": bf}, num_warps=w)
-            for bp in (32, 64, 128)
-            for bf in (64, 128)
-            for w in (2, 4, 8)
-        ],
-        key=["P", "F"],
-    )
+    _PACK_CONFIGS = [
+        triton.Config({"BLOCK_P": bp, "BLOCK_F": bf}, num_warps=w)
+        for bp in (32, 64, 128)
+        for bf in (64, 128)
+        for w in (2, 4, 8)
+    ] if AUTOTUNE else [triton.Config({"BLOCK_P": 64, "BLOCK_F": 64}, num_warps=4)]
+
+    @triton.autotune(configs=_PACK_CONFIGS, key=["P", "F"])
     @triton.jit
     def _transform_pack_kernel(
         xyz_ptr, feat_ptr, R_ptr, t_ptr, valid_ptr, out_ptr,
@@ -82,17 +88,17 @@ if HAS_TRITON:
             tl.store(out_row[:, None] + 3 + f0 + offs_f[None, :], fv, mask=m2)
 
     # ------------------------------------------------------------------ kernel 2
-    @triton.autotune(
-        configs=[
-            triton.Config({"BLOCK_M": bm, "BLOCK_N": bn, "BLOCK_K": bk}, num_warps=w, num_stages=s)
-            for (bm, bn, bk, w, s) in [
-                (32, 64, 32, 4, 2), (64, 64, 32, 4, 3), (64, 128, 32, 4, 3),
-                (128, 64, 32, 4, 3), (128, 128, 32, 8, 3), (64, 256, 32, 8, 3),
-                (32, 128, 64, 4, 2), (16, 256, 64, 4, 2), (128, 256, 32, 8, 2),
-            ]
-        ],
-        key=["M", "N", "F"],
-    )
+    _KV_CONFIGS = [
+        triton.Config({"BLOCK_M": bm, "BLOCK_N": bn, "BLOCK_K": bk}, num_warps=w, num_stages=s)
+        for (bm, bn, bk, w, s) in [
+            (32, 64, 32, 4, 2), (64, 64, 32, 4, 3), (64, 128, 32, 4, 3),
+            (128, 64, 32, 4, 3), (128, 128, 32, 8, 3), (64, 256, 32, 8, 3),
+            (32, 128, 64, 4, 2), (16, 256, 64, 4, 2), (128, 256, 32, 8, 2),
+        ]
+    ] if AUTOTUNE else [triton.Config({"BLOCK_M": 64, "BLOCK_N": 64, "BLOCK_K": 32},
+                                      num_warps=4, num_stages=2)]
+
+    @triton.autotune(configs=_KV_CONFIGS, key=["M", "N", "F"])
     @triton.jit
     def _transform_pack_kv_kernel(
         xyz_ptr, feat_ptr, R_ptr, t_ptr, valid_ptr, w_ptr, b_ptr, y_ptr, xyz_out_ptr,
