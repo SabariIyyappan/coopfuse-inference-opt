@@ -1,0 +1,12 @@
+[project]
+name = "coopfuse"
+version = "0.1.0"
+description = "Cooperative-perception inference pipeline + GPU optimization study (V2X-Sim, Point Transformer, Triton)"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.5", "numpy"]
+
+[tool.setuptools.packages.find]
+include = ["coopfuse*"]
+
+[tool.ruff]
+line-length = 110

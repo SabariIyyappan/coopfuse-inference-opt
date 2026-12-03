@@ -1,0 +1,8 @@
+# Mac (CPU dev) and Colab (CUDA). Colab already ships torch+triton; do not reinstall torch there
+# unless you need >= 2.5 for FlexAttention BlockMask.from_kv_blocks / torch.library.custom_op.
+torch>=2.5
+numpy
+pytest
+matplotlib
+# optional, Colab only:
+#   torch-tensorrt   (version must match torch; used by coopfuse/deploy/trt.py)
